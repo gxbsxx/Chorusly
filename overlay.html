@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Chorusly</title>
-<!-- Fuente de navegador de OBS: http://localhost:8787/alertas  ó  http://localhost:8787/meta?t=likes|follows|diamonds|shares -->
+<!-- Fuente de navegador de OBS: http://localhost:8787/alertas  ó  http://localhost:8787/meta?t=likes|follows|diamonds|shares|top|viewers|timer  ó  http://localhost:8787/chat -->
 <style>
   html, body { margin: 0; background: transparent; overflow: hidden; font-family: var(--font, system-ui), system-ui, sans-serif; }
   #a { position: fixed; inset: 0; text-align: center; }
@@ -37,6 +37,15 @@
   #g .bar { height: .75em; border-radius: 1em; background: #ffffff2e; overflow: hidden; }
   #g .fill { height: 100%; width: 0; border-radius: inherit; background: var(--gc); transition: width .7s cubic-bezier(.2, .9, .3, 1); }
   #g.done .fill { animation: glow 1.2s ease-in-out infinite alternate; } @keyframes glow { to { filter: brightness(1.5); } }
+  #g.solo .row { margin: 0; } /* contador de espectadores: solo una fila, sin barra */
+  /* chat en el directo (/chat): los mensajes nuevos entran por abajo; con el aspecto (fuente y colores) de las metas */
+  #c { position: fixed; inset: 0; text-align: left; display: flex; flex-direction: column; justify-content: flex-end; align-items: flex-start; gap: .3em; padding: .4em; box-sizing: border-box; font-size: var(--csize, 26px); }
+  .cm { max-width: 100%; box-sizing: border-box; padding: .3em .6em; border-radius: .55em; background: var(--gbg); color: var(--gtext); font-weight: 600; line-height: 1.3;
+    text-shadow: 0 1px 3px #0009; overflow-wrap: anywhere; animation: cin .35s cubic-bezier(.2, 1.3, .4, 1); } @keyframes cin { from { opacity: 0; transform: translateY(.6em); } }
+  .cm .lg { height: .95em; width: .95em; object-fit: contain; vertical-align: -.12em; margin-right: .35em; }
+  .cm b { font-weight: 800; margin-right: .35em; }
+  .cm .em { height: 1.4em; vertical-align: middle; }
+  .cm.bye { transition: opacity .5s; opacity: 0; }
 
   /* ============ TEMAS (con tema "custom" se usan tus colores y fuente) ============ */
   :where(:root:not([data-theme=custom])) .al { padding: .6em 1em; border-radius: .5em; } /* :where = sin peso, así cada tema puede cambiar forma y relleno */
@@ -419,7 +428,7 @@
 <body>
 <div id="a"></div>
 <script>
-const isGoal = location.pathname === '/meta', q = new URLSearchParams(location.search), KEY = q.get('t') || 'likes', DEMO = q.has('demo');
+const isChat = location.pathname === '/chat', isGoal = location.pathname === '/meta', q = new URLSearchParams(location.search), KEY = q.get('t') || 'likes', DEMO = q.has('demo');
 const EMOJI = { gift: '🎁', follow: '💖', sub: '⭐', share: '🔁' };
 // Fuente de cada tema
 const THEMES = {
@@ -432,7 +441,7 @@ const THEMES = {
 const WEIGHTS = { 'Bricolage Grotesque': '600;800', Roboto: '400;700;900', Montserrat: '400;700;900', Poppins: '400;700;900', Nunito: '400;700;900', Inter: '400;700;900', Orbitron: '400;700;900',
   Cinzel: '400;700;900', Oswald: '400;700', 'Courier Prime': '400;700', Syne: '400;700', Caveat: '400;700', 'Space Grotesk': '400;700', Fredoka: '400;700', Quicksand: '400;700' }; // las demás solo tienen 400 (pedir más hace fallar a Google Fonts)
 const root = document.documentElement, box = document.getElementById('a');
-let cfg = null, stats = {}, queue = [], busy = false, hideTimer, goalFrame = 0;
+let cfg = null, stats = {}, queue = [], busy = false, hideTimer, goalFrame = 0, viewers = {}, countdown = null;
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const media = n => '/media/' + encodeURIComponent(n);
@@ -472,7 +481,7 @@ function fitGoal() {
     w.style.fontSize = f * .93 + 'px';
   }
 }
-const refit = () => (isGoal ? fitGoal() : fitAlert());
+const refit = () => (isChat ? 0 : isGoal ? fitGoal() : fitAlert());
 addEventListener('resize', refit);
 document.fonts.addEventListener?.('loadingdone', refit);
 // Meta que sube sola: con "subir de X en X", al llegar se convierte en la siguiente.
@@ -510,9 +519,44 @@ function drawTop() {
   fitGoal();
 }
 
+// ---------- espectadores (/meta?t=viewers) y cuenta atrás (/meta?t=timer): mismo aspecto que las metas ----------
+const goalLook = s => theme(s, { '--gsize': s.size + 'px', '--size': s.size * 1.4 + 'px', '--gtext': s.text, '--gbg': s.bg + Math.round(s.bgAlpha * 2.55).toString(16).padStart(2, '0'), '--gc': '#8b7cff' });
+function drawViewers() {
+  goalLook(cfg.widgets.goalStyle);
+  const n = DEMO ? 1234 : Object.values(viewers).reduce((a, b) => a + b, 0), sig = JSON.stringify([cfg.widgets.viewers, cfg.widgets.goalStyle, n]);
+  if (sig === drawViewers.sig) return; // nada ha cambiado: no repintar (los temas animados se reiniciarían)
+  drawViewers.sig = sig;
+  const w = el('div'); w.id = 'g'; w.className = 'solo';
+  const row = el('div', 'row'); row.append(el('span', '', cfg.widgets.viewers.title), el('span', '', '👀 ' + num(n))); w.append(row);
+  box.replaceChildren(w); fitGoal();
+}
+let tick;
+function drawTimer() {
+  const t = cfg.widgets.timer, total = Math.max(t.minutes, 0.1) * 60e3;
+  goalLook(cfg.widgets.goalStyle);
+  const end = DEMO && !countdown ? Date.now() + total * .6 : countdown?.end, left = end ? Math.max(0, end - Date.now()) : total;
+  const sec = Math.ceil(left / 1000), done = !!end && !left;
+  let w = document.getElementById('g');
+  if (!w?.classList.contains('tm')) { // se crea una vez; luego solo cambian los números (los temas animados no se reinician)
+    w = el('div', 'tm'); w.id = 'g';
+    const row = el('div', 'row'), bar = el('div', 'bar');
+    row.append(el('span'), el('span')); bar.append(el('div', 'fill')); w.append(row, bar);
+    box.replaceChildren(w);
+  }
+  const [a, b] = w.querySelector('.row').children;
+  a.textContent = done ? t.end : t.title;
+  b.textContent = done ? '' : `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+  w.querySelector('.fill').style.width = left / total * 100 + '%';
+  w.classList.toggle('done', done);
+  fitGoal();
+  clearTimeout(tick); if (end && left) tick = setTimeout(drawTimer, 250); // sigue contando solo mientras está en marcha
+}
+
 // ---------- metas ----------
 function drawGoal() {
   if (KEY === 'top') return drawTop();
+  if (KEY === 'viewers') return drawViewers();
+  if (KEY === 'timer') return drawTimer();
   const g = cfg.widgets.goals[KEY], s = cfg.widgets.goalStyle;
   if (!g) return box.replaceChildren(el('p', '', 'Meta desconocida: ' + KEY));
   const a = Math.round(s.bgAlpha * 2.55).toString(16).padStart(2, '0');
@@ -611,6 +655,34 @@ function lottieIn(box, src) {
 function push(m, test) { m = { ...m, ev: SAME_AS[m.ev] || m.ev }; if (!wanted(m, test)) return; if (queue.length < 50) queue.push(m); next(); }
 window.preview = () => { queue = []; clearTimeout(hideTimer); busy = false; push({ p: 'tiktok', ev: 'gift', user: 'Prueba', gift: 'Rosa', n: 5, diamonds: 5 }, true); }; // lo usa el panel al cambiar de tema
 
+// ---------- chat en el directo (/chat) ----------
+// Respeta los filtros del panel (comandos, bots y palabras bloqueadas). Nunca innerHTML: el texto lo escribe cualquiera.
+const list = s => (s || '').toLowerCase().split(',').map(x => x.trim()).filter(Boolean);
+function shows(m) {
+  const f = cfg.filters, t = m.parts.map(p => p.t || '').join('').toLowerCase();
+  if (f.hideCommands && t.trimStart().startsWith('!')) return false;
+  if (f.hideBots && list(f.bots).some(b => b === m.login || b === m.user.toLowerCase())) return false;
+  return !list(f.blocked).some(w => t.includes(w));
+}
+let chatBox;
+function addChat(m) {
+  const c = cfg.widgets.chat;
+  if (!shows(m)) return;
+  if (!chatBox) { chatBox = el('div'); chatBox.id = 'c'; box.replaceChildren(chatBox); }
+  goalLook(cfg.widgets.goalStyle); root.style.setProperty('--csize', c.size + 'px');
+  const d = el('div', 'cm'); d.dataset.id = m.id;
+  const lg = el('img', 'lg'); lg.src = '/logos/' + m.p; lg.alt = ''; lg.onerror = () => lg.remove();
+  const name = el('b', '', m.user); if (m.color) name.style.color = m.color;
+  d.append(lg, name);
+  for (const p of m.parts) {
+    if (p.img) { const i = el('img', 'em'); i.src = p.img; i.alt = p.alt || ''; d.append(i); }
+    else if (p.t) d.append(p.t);
+  }
+  chatBox.append(d);
+  while (chatBox.children.length > Math.max(1, c.max)) chatBox.firstChild.remove();
+  if (c.seconds > 0) setTimeout(() => { d.classList.add('bye'); setTimeout(() => d.remove(), 500); }, c.seconds * 1000);
+}
+
 // ---------- conexión ----------
 function connect() {
   const ws = new WebSocket(`ws://${location.host}`);
@@ -618,7 +690,10 @@ function connect() {
     const d = JSON.parse(e.data);
     if (d.cfg) cfg = d.cfg;
     if (d.stats) stats = d.stats;
-    if (isGoal && cfg && (d.cfg || d.stats)) goalFrame ||= requestAnimationFrame(() => { goalFrame = 0; drawGoal(); }); // una vez por fotograma aunque lleguen muchos likes
+    if (d.viewers) viewers = d.viewers;
+    if ('countdown' in d) countdown = d.countdown;
+    if (isGoal && cfg && (d.cfg || d.stats || d.viewers || 'countdown' in d)) goalFrame ||= requestAnimationFrame(() => { goalFrame = 0; drawGoal(); }); // una vez por fotograma aunque lleguen muchos likes
+    if (isChat) { if (d.msg && cfg) addChat(d.msg); if (d.del) d.del.forEach(id => chatBox?.querySelector(`[data-id="${CSS.escape(id)}"]`)?.remove()); return; }
     if (!isGoal && d.ev) push(d.ev);            // solo eventos nuevos (el historial que llega al conectar se ignora)
     if (!isGoal && d.alertTest) push(d.alertTest, true); // las pruebas salen aunque la alerta esté apagada
   };

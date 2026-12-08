@@ -89,6 +89,13 @@
   .now { font: 600 20px var(--ui); font-variant-numeric: tabular-nums; }
   .now.bump { color: var(--acc); transition: color .6s; }
   .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  /* resumen del directo: una casilla por dato */
+  .sum { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 12px; }
+  @container (max-width: 560px) { .sum { grid-template-columns: 1fr 1fr; } }
+  .sum div { padding: 10px 12px; border-radius: 8px; background: var(--s2); box-shadow: inset 0 0 0 1px var(--line); }
+  .sum span { display: block; color: var(--mut); font-size: 12px; }
+  .sum b { font: 600 20px var(--ui); font-variant-numeric: tabular-nums; }
+  .sumtop { margin: 10px 0 0; color: var(--text); font-size: 13px; }
 
   /* bienvenida: la primera vez (o desde «Cómo empezar») */
   #hello { width: min(640px, calc(100vw - 32px)); padding: 28px; border: 0; border-radius: 14px; background: var(--bg); color: var(--text); box-shadow: inset 0 0 0 1px var(--line), 0 30px 80px #000c; }
@@ -175,6 +182,7 @@
     <div role="tablist" aria-label="Secciones"><span class="tabink" aria-hidden="true"></span>
       <button role="tab" id="tab-alerts" aria-controls="p-alerts" aria-selected="true">Alertas</button>
       <button role="tab" id="tab-goals" aria-controls="p-goals" aria-selected="false">Metas</button>
+      <button role="tab" id="tab-live" aria-controls="p-live" aria-selected="false">Directo</button>
       <button role="tab" id="tab-files" aria-controls="p-files" aria-selected="false">Sonidos e imágenes</button>
     </div>
 
@@ -200,6 +208,15 @@
       <div class="row">
         <button id="reset">Poner todas las metas a cero</button>
         <span class="hint" style="margin:0">Se ponen a cero solas al empezar un directo nuevo.</span>
+      </div>
+    </div>
+
+    <div role="tabpanel" id="p-live" aria-labelledby="tab-live" hidden>
+      <div class="card" id="sumcard"></div>
+      <div class="grid">
+        <div class="card" id="chatcard"></div>
+        <div class="card" id="timercard"></div>
+        <div class="card" id="viewcard"></div>
       </div>
     </div>
 
@@ -336,6 +353,21 @@ function build() {
     div2(field('Título', 'top.title'), field('Cuántos enseñar (1-10)', 'top.count', 'number', { min: 1, max: 10 })),
     urlRow('/meta?t=top'),
     mk('p', { className: 'hint', textContent: 'Quién ha dado más monedas en este directo, con el aspecto de las metas. En OBS: fuente de navegador de 600 × 260.' }));
+  $('chatcard').replaceChildren(head('Chat en el directo'),
+    mk('p', { className: 'hint', textContent: 'El chat de todas las plataformas, dentro de tu stream. Usa la fuente y los colores de «Aspecto de las metas» y los filtros del panel del chat.' }),
+    div2(field('Segundos que se ve cada mensaje (0 = siempre)', 'chat.seconds', 'number', { min: 0, max: 600 }), field('Mensajes a la vez', 'chat.max', 'number', { min: 1, max: 30 })),
+    field('Tamaño de la letra (px)', 'chat.size', 'number', { min: 10, max: 80 }),
+    urlRow('/chat'), mk('p', { className: 'hint', textContent: 'En OBS: fuente de navegador de 500 × 700.' }));
+  const tb = (txt, k) => { const b = mk('button', { textContent: txt }); b.dataset.timer = k; return b; };
+  $('timercard').replaceChildren(head('Cuenta atrás', mk('span', { className: 'now', id: 'timerNow' })),
+    field('Título', 'timer.title'),
+    div2(field('Minutos', 'timer.minutes', 'number', { min: 0.5, max: 600, step: 0.5 }), field('Texto al llegar a cero', 'timer.end')),
+    mk('div', { className: 'row', style: 'margin-top:12px' }, tb('Empezar', 'start'), tb('Parar', 'stop')),
+    urlRow('/meta?t=timer'), mk('p', { className: 'hint', textContent: 'Con el aspecto de las metas. En OBS: fuente de navegador de 600 × 120.' }));
+  $('viewcard').replaceChildren(head('Espectadores', mk('span', { className: 'now', id: 'viewNow' })),
+    field('Título', 'viewers.title'),
+    urlRow('/meta?t=viewers'), mk('p', { className: 'hint', textContent: 'Los espectadores de tu directo de TikTok, con el aspecto de las metas. En OBS: fuente de navegador de 600 × 100.' }));
+  showSummary(); showTimer();
   document.querySelectorAll('.card, aside > *').forEach((c, i) => c.style.setProperty('--i', Math.min(i, 12)));
   if (document.body.classList.contains('loading')) { // primera vez: todo listo, entra de una vez
     document.body.classList.replace('loading', 'opening'); placeIndicators();
@@ -365,6 +397,35 @@ function showStats() {
     requestAnimationFrame(step);
   }
 }
+
+// ---------- resumen del directo, espectadores y cuenta atrás ----------
+let viewers = {}, countdown = null, timerTick;
+const n = v => (v || 0).toLocaleString('es');
+function since(ms) { const m = Math.round(ms / 60e3); return m < 60 ? m + ' min' : Math.floor(m / 60) + ' h ' + (m % 60) + ' min'; }
+function summary() {
+  const st = stats, dur = st.start ? since((st.end || Date.now()) - st.start) : '—';
+  const top = Object.values(st.top || {}).sort((a, b) => b.d - a.d).slice(0, 3);
+  return { dur, state: live ? 'En directo ahora' : st.end ? 'Último directo' : 'Aún no has empezado ningún directo', top,
+    rows: [['Duración', dur], ['Máximo de espectadores', n(st.peak)], ['Seguidores nuevos', n(st.follows)], ['Regalos', n(st.gifts)],
+      ['Monedas', n(st.diamonds)], ['Me gusta', n(st.likes)], ['Compartidos', n(st.shares)], ['Espectadores ahora', n(Object.values(viewers).reduce((a, b) => a + b, 0))]] };
+}
+function showSummary() {
+  if (!cfg || !$('sumcard')) return;
+  const s = summary(), copy = mk('button', { textContent: 'Copiar resumen' }); copy.dataset.sumcopy = '';
+  $('sumcard').replaceChildren(head('Resumen del directo', mk('span', { className: 'hint', style: 'margin:0', textContent: s.state }), copy),
+    mk('div', { className: 'sum' }, ...s.rows.map(([k, v]) => mk('div', {}, mk('span', { textContent: k }), mk('b', { textContent: v })))),
+    mk('p', { className: 'sumtop', textContent: s.top.length ? '🏆 ' + s.top.map((p, i) => `${i + 1}. ${p.u} (${n(p.d)})`).join('   ') : '🏆 Todavía no hay regaladores' }),
+    mk('p', { className: 'hint', textContent: 'Se pone a cero al empezar un directo nuevo de TikTok (o con «Poner todas las metas a cero», en Metas).' }));
+}
+const summaryText = () => { const s = summary(); return ['Resumen del directo', ...s.rows.map(([k, v]) => `${k}: ${v}`), s.top.length ? 'Top: ' + s.top.map((p, i) => `${i + 1}. ${p.u} (${n(p.d)})`).join(', ') : ''].filter(Boolean).join('\n'); };
+function showTimer() {
+  const e = $('timerNow'); if (!e) return;
+  const left = countdown ? Math.max(0, countdown.end - Date.now()) : 0, sec = Math.ceil(left / 1000);
+  e.textContent = !countdown ? 'Parada' : left ? `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}` : '¡Terminada!';
+  clearTimeout(timerTick); if (left) timerTick = setTimeout(showTimer, 500);
+  const v = $('viewNow'); if (v) v.textContent = n(Object.values(viewers).reduce((a, b) => a + b, 0));
+}
+setInterval(() => live && showSummary(), 30e3); // la duración avanza sola mientras estás en directo
 
 // ---------- escena ----------
 function buildScene() {
@@ -434,6 +495,11 @@ document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.test && !sure(b, '¿Seguro? Saldrá en el directo')) return;
   if (b.dataset.test) fetch('/test-alert?ev=' + b.dataset.test, { method: 'POST' });
+  if (b.dataset.timer) { // guarda ya los minutos que acabas de escribir y luego empieza o para
+    if (b.dataset.timer === 'start' && !sure(b, '¿Seguro? Saldrá en el directo')) return;
+    clearTimeout(timer); fetch('/widgets', { method: 'POST', body: JSON.stringify(W()) }).then(() => fetch('/timer/' + b.dataset.timer, { method: 'POST' }));
+  }
+  if ('sumcopy' in b.dataset) { navigator.clipboard.writeText(summaryText()); b.textContent = '✓ Copiado'; b.classList.add('done'); setTimeout(() => { b.textContent = 'Copiar resumen'; b.classList.remove('done'); }, 1200); }
   if (b.dataset.unmedia && confirm('¿Quitar «' + b.dataset.unmedia + '»? Si alguna alerta lo usa, se quedará sin archivo.')) {
     fetch('/media/delete?name=' + encodeURIComponent(b.dataset.unmedia), { method: 'POST' }).then(r => r.json()).then(async w => {
       cfg.widgets = w; media = await fetch('/media').then(r => r.json()); build();
@@ -475,8 +541,10 @@ async function start() {
   const ws = new WebSocket(`ws://${location.host}`);
   ws.onmessage = e => {
     const d = JSON.parse(e.data);
-    if ('live' in d) live = d.live;
-    if (d.stats) { stats = d.stats; showStats(); }
+    if ('live' in d) { live = d.live; showSummary(); }
+    if (d.stats) { stats = d.stats; showStats(); showSummary(); }
+    if (d.viewers) { viewers = d.viewers; showTimer(); showSummary(); }
+    if ('countdown' in d) { countdown = d.countdown; showTimer(); }
     if (d.cfg && !cfg) { cfg = d.cfg; build(); }   // solo la primera vez: así no se pisa lo que estás escribiendo
     else if (d.cfg) cfg = { ...d.cfg, widgets: cfg.widgets };
     if (d.auth) twOk = d.auth.ok;

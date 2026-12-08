@@ -3,7 +3,7 @@
 const http = require('http'), fs = require('fs'), path = require('path');
 const WebSocket = require('ws');
 
-const VERSION = '1.1';
+const VERSION = '1.2';
 // Tus datos (configuración, cuenta de Twitch, metas, sonidos e imágenes) viven fuera de la carpeta de la app,
 // así cada versión nueva es una carpeta que se puede sustituir entera sin perder nada.
 const DATA = process.env.APPDATA ? path.join(process.env.APPDATA, 'Chorusly') : path.join(__dirname, 'datos');
@@ -36,6 +36,9 @@ function WIDGETS_DEFAULT() {
     themeV: 1, // estilo «Pegatina Chorusly» ya puesto a quien tenía el de serie
     goalStyle: { theme: 'chorusly', font: 'Roboto', size: 22, text: '#ffffff', bg: '#000000', bgAlpha: 55 },
     top: { title: 'Top regaladores', count: 3 }, // ranking de quien más monedas ha dado en el directo (usa el aspecto de las metas)
+    viewers: { title: 'Espectadores' }, // contador de espectadores (/meta?t=viewers), con el aspecto de las metas
+    timer: { title: 'Empezamos en', minutes: 5, end: '¡Empezamos!' }, // cuenta atrás (/meta?t=timer): se empieza y se para desde /widgets
+    chat: { seconds: 30, max: 8, size: 26 }, // chat en el directo (/chat): cuánto se ve cada mensaje (0 = siempre), cuántos a la vez y tamaño
   };
 }
 const CONNECTION_KEYS = ['twitch', 'youtube', 'tiktok', 'kick', 'ffz', 'bttv', 'seventv'];
@@ -163,6 +166,7 @@ const firstRun = !fs.existsSync(CFG); // primera vez que se abre Chorusly en est
 let saved = {};
 try { saved = JSON.parse(fs.readFileSync(CFG, 'utf8').replace(/"livalyst(:|")/g, '"chorusly$1')) || {}; } catch {} // sin config o corrupta: valores por defecto. El tema y los sonidos de cuando se llamaba «Livalyst» pasan a llamarse «chorusly»
 let cfg = clean(DEFAULT, saved);
+let countdown = null; // cuenta atrás en marcha: { end: hora a la que llega a cero }
 let status = {}, emotes = {}, viewers = {}, gen = 0, stoppers = {}, emoteSeq = 0, seq = 0;
 // Una conexión viva por plataforma: al reintentar se cierra la anterior (si no, se acumulan cada minuto).
 function own(p, stop) { try { stoppers[p]?.(); } catch {} stoppers[p] = stop; }
@@ -173,14 +177,15 @@ const history = [], events = []; // chat y eventos van separados: un mensaje de 
 // y se ponen a cero solo cuando TikTok da otra sala (= directo nuevo).
 const STATS = path.join(DATA, 'stats.json');
 // test: lo que han sumado los botones «Probar» de /widgets, para poder quitarlo con «Quitar las pruebas»
-let stats = { room: '', likes: 0, follows: 0, diamonds: 0, shares: 0, top: {}, test: {} }, statsTimer, statsSend;
+// peak, gifts, start y end: para el «Resumen del directo» (máximo de espectadores, regalos, y cuándo empezó y terminó)
+let stats = { room: '', likes: 0, follows: 0, diamonds: 0, shares: 0, top: {}, test: {}, peak: 0, gifts: 0, start: 0, end: 0 }, statsTimer, statsSend;
 try { Object.assign(stats, JSON.parse(fs.readFileSync(STATS, 'utf8'))); } catch {}
 function bump(k, v, absolute) {
   stats[k] = absolute ? v : stats[k] + v;
   statsSend ??= setTimeout(() => { statsSend = null; send({ stats }); }, 200); // los likes llegan a decenas por segundo
   clearTimeout(statsTimer); statsTimer = setTimeout(() => { try { fs.writeFileSync(STATS, JSON.stringify(stats)); } catch {} }, 2000); // los likes llegan a ráfagas
 }
-function resetStats(room = stats.room) { stats = { room, likes: 0, follows: 0, diamonds: 0, shares: 0, top: {}, test: {} }; bump('likes', 0); }
+function resetStats(room = stats.room) { const { start, end } = stats; stats = { room, likes: 0, follows: 0, diamonds: 0, shares: 0, top: {}, test: {}, peak: 0, gifts: 0, start, end }; bump('likes', 0); }
 // Las pruebas suman a las metas y al ranking (como en un directo) y se pueden quitar sin tocar lo real
 const TEST_LOGIN = '~prueba'; // un usuario de TikTok no puede llevar «~»: nunca choca con uno real
 const TEST_SUMS = { gift: ['diamonds', 5], follow: ['follows', 1], share: ['shares', 1] };
@@ -231,7 +236,7 @@ const twitchChannel = () => cfg.twitch.trim().toLowerCase().replace(/.*twitch\.t
 const helix = (path, o = {}) => fetch('https://api.twitch.tv/helix/' + path, { ...o, headers: { 'Client-Id': twAuth.client_id, Authorization: 'Bearer ' + twAuth.token, 'Content-Type': 'application/json' } });
 const readBody = (req, max, cb) => { const bufs = []; let n = 0; req.on('data', c => { n += c.length; if (n > max) req.destroy(); else bufs.push(c); }); req.on('end', () => cb(Buffer.concat(bufs))); };
 
-const PAGES = { '/': 'panel.html', '/index.html': 'panel.html', '/widgets': 'widgets.html', '/alertas': 'overlay.html', '/meta': 'overlay.html' };
+const PAGES = { '/': 'panel.html', '/index.html': 'panel.html', '/widgets': 'widgets.html', '/alertas': 'overlay.html', '/meta': 'overlay.html', '/chat': 'overlay.html' };
 // Solo el propio panel puede cambiar cosas: bloquea que otra web abierta en el navegador toque los ajustes.
 const sameOrigin = req => !req.headers.origin || req.headers.origin === 'http://' + req.headers.host;
 // Solo desde este PC y con la dirección de siempre: ni otro aparato de la red local ni una web que se haga pasar por localhost.
@@ -267,6 +272,8 @@ const server = http.createServer((req, res) => {
   }
   if (url === '/test/undo' && req.method === 'POST') { testUndo(); return res.end('ok'); }
   if (url === '/stats/reset' && req.method === 'POST') { resetStats(); return res.end('ok'); }
+  if (url === '/timer/start' && req.method === 'POST') { countdown = { end: Date.now() + Math.min(Math.max(cfg.widgets.timer.minutes, 0.1), 600) * 60e3 }; send({ countdown }); return res.end('ok'); }
+  if (url === '/timer/stop' && req.method === 'POST') { countdown = null; send({ countdown }); return res.end('ok'); }
   if (url === '/room/clear' && req.method === 'POST') { room.clear(); roomDirty = true; return res.end('ok'); } // vuelven a salir en cuanto den señales
   if (url === '/media' && req.method === 'POST') {
     const name = mediaName(new URLSearchParams(req.url.split('?')[1]).get('name'));
@@ -331,7 +338,7 @@ const BOOT = { at: Date.now(), text: process.env.CU_RESTART ? `🔄 Chorusly v${
 const sendRoom = () => { const s = JSON.stringify({ room: [...room.values()] }); for (const c of wss.clients) if (c.wantsRoom && c.readyState === 1) c.send(s); };
 wss.on('connection', (ws, req) => {
   ws.wantsRoom = req.url.includes('room'); // solo el panel del chat pinta la sala
-  send({ boot: BOOT, live: isLive(), cfg, status, emotes, viewers, history, events, auth: twAuthState, alert: lastAlert, stats, ...(ws.wantsRoom && { room: [...room.values()] }) }, ws);
+  send({ boot: BOOT, live: isLive(), countdown, cfg, status, emotes, viewers, history, events, auth: twAuthState, alert: lastAlert, stats, ...(ws.wantsRoom && { room: [...room.values()] }) }, ws);
 });
 
 const stamp = m => ({ roles: [], ...m, id: String(m.id || 'm' + ++seq), user: m.user || '?', login: (m.login || m.user || '').toLowerCase(), ts: Date.now() });
@@ -421,7 +428,13 @@ function setStatus(p, s) { const same = status[p] === s; status[p] = s; send({ s
 // ponytail: Kick no cuenta (su chat no dice si estás en directo); añadirlo si hace falta
 let twLive = false, lastLive = null;
 const isLive = () => twLive || ['tiktok', 'youtube'].some(p => status[p] === 'en directo');
-function sendLive() { const l = isLive(); if (l !== lastLive) { lastLive = l; send({ live: l }); } }
+function sendLive() {
+  const l = isLive(); if (l === lastLive) return;
+  if (l && (!stats.start || stats.end)) { bump('start', Date.now(), true); bump('end', 0, true); } // empieza un directo: el resumen cuenta desde aquí
+  if (!l && lastLive && !stats.end) bump('end', Date.now(), true); // termina (al abrir Chorusly no cuenta como final)
+  lastLive = l; send({ live: l });
+}
+const peakViewers = () => { const n = Object.values(viewers).reduce((a, b) => a + b, 0); if (n > stats.peak) bump('peak', n, true); };
 async function twitchLive() {
   if (!twAuth) twLive = false;
   else try { twLive = !!(await (await helix('streams?user_id=' + twAuth.user_id)).json()).data?.length; } catch {}
@@ -546,7 +559,7 @@ function tiktok(g) {
     const n = d.repeatCount || 1, diamonds = (gift.diamondCount || 0) * n, giftName = gift.giftName || gift.name || 'un regalo';
     const who = base(d);
     addTop(stats.top, who.login, who.user, diamonds);
-    bump('diamonds', diamonds);
+    bump('diamonds', diamonds); bump('gifts', n);
     event({ ...who, ev: 'gift', parts: [{ t: `ha enviado ${giftName}` }, ...(icon ? [{ img: icon, alt: '' }] : []), { t: ` x${n}` }],
       amount: diamonds ? `💎 ${diamonds}` : '', big: diamonds >= 100, gift: giftName, n, diamonds, icon });
   });
@@ -564,7 +577,7 @@ function tiktok(g) {
   c.on(WebcastEvent.CONTROL_MESSAGE, d => (d.punishInfo || d.perceptionDialog || d.action === 4) && tiktokAlert('control', d));
   c.on(WebcastEvent.NOTICE, d => d.violationReason && tiktokAlert('notice', d));
   c.on(WebcastEvent.ROOM_VERIFY, d => (d.closeRoom || d.content) && tiktokAlert('roomVerify', d));
-  c.on(WebcastEvent.ROOM_USER, d => { const n = +(d.viewerCount ?? d.total); if (n >= 0) { viewers.tiktok = n; send({ viewers }); } });
+  c.on(WebcastEvent.ROOM_USER, d => { const n = +(d.viewerCount ?? d.total); if (n >= 0) { viewers.tiktok = n; send({ viewers }); peakViewers(); } });
   let live = false;
   c.on(WebcastEvent.STREAM_END, () => {
     for (const [k, r] of room) if (r.p === 'tiktok') { room.delete(k); roomDirty = true; } // directo terminado: sala de TikTok vacía

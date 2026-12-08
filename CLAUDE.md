@@ -3,7 +3,7 @@
 ## Qué es
 App local (Node.js, puerto 8787) para streamers: chat unificado de Twitch/TikTok/YouTube/Kick, alertas, metas y ranking para OBS.
 - `server.js`: servidor HTTP + WebSocket, conexiones a plataformas, configuración (`clean()` acepta solo claves conocidas).
-- `panel.html`: dock del chat de OBS. `widgets.html`: configuración de widgets. `overlay.html`: alertas (`/alertas`), metas y ranking (`/meta?t=…`).
+- `panel.html`: dock del chat de OBS. `widgets.html`: configuración de widgets (pestaña «Directo»: resumen del directo, chat en el directo, cuenta atrás y espectadores). `overlay.html`: alertas (`/alertas`), metas, ranking, espectadores y cuenta atrás (`/meta?t=likes|follows|diamonds|shares|top|viewers|timer`) y chat en el directo (`/chat`).
 - Datos del usuario en `%APPDATA%\Chorusly` (fuera de la carpeta de la app).
 - En el PC del dueño (`%LOCALAPPDATA%\Programs\Chorusly`) está instalada su versión privada, no esta: no instalar ahí archivos de este repositorio, porque le quitarían sus funciones.
 
@@ -11,6 +11,7 @@ App local (Node.js, puerto 8787) para streamers: chat unificado de Twitch/TikTok
 - Esta sección es la memoria del proyecto: al terminar cualquier cambio, apuntar aquí lo importante (qué se añadió, qué está pendiente, qué decidió el dueño), para que una conversación nueva no tenga que preguntarle nada.
 - Este repositorio es la versión pública de Chorusly: chat de todas las plataformas, editar el directo de Twitch, alertas con sus aspectos, metas y ranking. El dueño tiene además una versión privada propia, solo en su PC: nunca subir aquí archivos ni funciones de su PC sin que él lo pida expresamente para la versión pública.
 - 2026-12-08 (1.1): primera versión de este repositorio público.
+- 2026-12-08 (1.2): publicadas las funciones que cubren lo que da TikTok LIVE Studio: chat en el directo, cuenta atrás, contador de espectadores y resumen del directo (el dueño pidió publicarla ese mismo día, aunque no era lunes). Lo que TikTok no deja hacer desde fuera (cambiar título o tema de TikTok, moderar, encuestas con regalos) no se puede cubrir.
 - Decisión del dueño: sin efectos de partículas (`fx`) en alertas y metas, porque iban mal de rendimiento. No volver a añadirlos.
 
 ## Cómo trabajar aquí
