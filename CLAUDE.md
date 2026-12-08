@@ -1,0 +1,31 @@
+# Chorusly: reglas del proyecto
+
+## Qué es
+App local (Node.js, puerto 8787) para streamers: chat unificado de Twitch/TikTok/YouTube/Kick, alertas, metas y ranking para OBS.
+- `server.js`: servidor HTTP + WebSocket, conexiones a plataformas, configuración (`clean()` acepta solo claves conocidas).
+- `panel.html`: dock del chat de OBS. `widgets.html`: configuración de widgets. `overlay.html`: alertas (`/alertas`), metas y ranking (`/meta?t=…`).
+- Datos del usuario en `%APPDATA%\Chorusly` (fuera de la carpeta de la app).
+- En el PC del dueño (`%LOCALAPPDATA%\Programs\Chorusly`) está instalada su versión privada, no esta: no instalar ahí archivos de este repositorio, porque le quitarían sus funciones.
+
+## Estado actual (mantener al día)
+- Esta sección es la memoria del proyecto: al terminar cualquier cambio, apuntar aquí lo importante (qué se añadió, qué está pendiente, qué decidió el dueño), para que una conversación nueva no tenga que preguntarle nada.
+- Este repositorio es la versión pública de Chorusly: chat de todas las plataformas, editar el directo de Twitch, alertas con sus aspectos, metas y ranking. El dueño tiene además una versión privada propia, solo en su PC: nunca subir aquí archivos ni funciones de su PC sin que él lo pida expresamente para la versión pública.
+- 2026-12-08 (1.1): primera versión de este repositorio público.
+- Decisión del dueño: sin efectos de partículas (`fx`) en alertas y metas, porque iban mal de rendimiento. No volver a añadirlos.
+
+## Cómo trabajar aquí
+- El dueño no es programador: explicaciones muy simples, paso a paso, sin abrumar con datos. Todo en español, bien escrito (sin abreviaturas coloquiales).
+- Soluciones mínimas que funcionen (estilo Ponytail): reutilizar lo que ya existe, sin dependencias nuevas salvo que hagan falta de verdad.
+- Antes de dar algo por terminado: `node server.js test` debe dar `ok`, y lo visual se comprueba con capturas.
+- Seguridad: el servidor solo atiende a este PC (`trusted()`); nunca usar innerHTML con texto que venga de un chat.
+- Versión: `VERSION` en `server.js` y `version` en `package.json` van a la par.
+- Publicar: los arreglos de lo que comparten las dos versiones se hacen y prueban primero en su versión privada del PC y luego se pasan aquí; a GitHub solo se sube con su visto bueno explícito, nunca sin él.
+  - Arreglos de fallos: se publican el mismo día en que el dueño da el visto bueno, como parche (+1 en el tercer número: 1.1 → 1.1.1, título «Chorusly 1.1.1 — Arreglo corto»).
+  - Funciones nuevas y mejoras: se publican solo los lunes, con su visto bueno (+1 en el segundo número y el tercero a 0: 1.1.2 → 1.2, título «Chorusly 1.N — Nombre corto»). Si están listas otro día, esperan instaladas en su PC hasta el lunes.
+  - Cómo: un commit en `main` con todo lo acumulado y `git push` (eso publica la Release). Su cuerpo es la lista de novedades: GitHub usa el título y el cuerpo como explicación de la versión. «Quiero que subas esta nueva versión» también vale como visto bueno.
+- Nota de cambios: cada vez que se instala en el PC un arreglo, una mejora o una función nueva, darle al dueño una nota corta, ordenada y bonita, con emojis, para comprobarlo él mismo en su PC. Formato:
+  - 🐞 Arreglado / ✨ Mejorado / 🆕 Nuevo: qué es, en una frase sencilla.
+  - 🧪 Cómo comprobarlo: pasos cortos y concretos (dónde entrar, qué pulsar, qué debería verse).
+  Si es una publicación, la misma lista sirve como cuerpo del commit (notas de la versión).
+- Limpieza en el PC: al instalar algo, quitar de la carpeta de Chorusly los restos de versiones anteriores (archivos que ya no usa, copias, instaladores o compilaciones viejas). Nunca tocar `%APPDATA%\Chorusly` (datos del dueño), `unins000.*` ni nada fuera de la carpeta. Borrar en el PC necesita su permiso: si no lo da, mover los restos a `_para_borrar\` y decírselo.
+- Al cambiar el nombre de la app, actualizarlo en todos los archivos y borrar los que queden con el nombre viejo.
