@@ -3,7 +3,7 @@
 const http = require('http'), fs = require('fs'), path = require('path');
 const WebSocket = require('ws');
 
-const VERSION = '1.2';
+const VERSION = '1.2.1';
 // Tus datos (configuración, cuenta de Twitch, metas, sonidos e imágenes) viven fuera de la carpeta de la app,
 // así cada versión nueva es una carpeta que se puede sustituir entera sin perder nada.
 const DATA = process.env.APPDATA ? path.join(process.env.APPDATA, 'Chorusly') : path.join(__dirname, 'datos');
@@ -592,22 +592,37 @@ function tiktok(g) {
   }).catch(() => done());
 }
 
+// Kick apagó Pusher en octubre de 2026: ahora da la dirección y un permiso de invitado que caduca (ttl, en segundos).
+async function kickApi(ruta, body) {
+  const r = await fetch('https://web.kick.com/api/v1/realtime/' + ruta, { method: 'POST', body: JSON.stringify(body),
+    headers: { 'User-Agent': UA, Accept: 'application/json', 'Content-Type': 'application/json' } });
+  return (await r.json()).data;
+}
+const kickToken = async id => (await kickApi('auth/connection', { client_id: id })).token;
+
 async function kick(g) {
   const slug = cfg.kick.trim().toLowerCase().replace(/.*kick\.com\//, '');
   const done = retrier('kick', kick, g);
   try {
     const r = await fetch('https://kick.com/api/v2/channels/' + slug, { headers: { 'User-Agent': UA, Accept: 'application/json' } });
     const chatroom = (await r.json()).chatroom.id;
+    const { connections } = await kickApi('connection', { client: { id: 'chorusly', type: 'web' }, capabilities: { accepted_providers: [{ provider: 'centrifugo' }] } });
+    const id = require('crypto').randomUUID(), token = await kickToken(id); // al renovar, el mismo id: con otro, Kick corta
     if (g !== gen) return;
-    const ws = new WebSocket('wss://ws-us2.pusher.com/app/32cbd69e4b950bf97679?protocol=7&client=js&version=8.4.0&flavor=false');
+    const ws = new WebSocket(connections[0].credentials.url);
+    let renew;
     own('kick', () => ws.terminate());
-    ws.on('open', () => {
-      ws.send(JSON.stringify({ event: 'pusher:subscribe', data: { auth: '', channel: `chatrooms.${chatroom}.v2` } }));
-      setStatus('kick', 'conectado');
-    });
-    ws.on('message', d => { try {
-      const e = JSON.parse(d);
-      if (e.event === 'pusher:ping') ws.send('{"event":"pusher:pong","data":{}}');
+    ws.on('open', () => ws.send(JSON.stringify({ id: 1, connect: { token, name: 'js' } })));
+    ws.on('message', d => String(d).split('\n').filter(Boolean).forEach(line => { try { // puede traer varios mensajes, uno por línea
+      const f = JSON.parse(line);
+      if (line === '{}') return ws.send('{}'); // ping
+      if (f.error) return ws.terminate();
+      if (f.id === 1) ws.send(JSON.stringify({ id: 2, subscribe: { channel: `chatrooms.${chatroom}.v2` } }));
+      if (f.id === 2) setStatus('kick', 'conectado');
+      const ttl = (f.connect || f.refresh)?.ttl;
+      if (ttl) renew = setTimeout(() => kickToken(id).then(t => ws.send(JSON.stringify({ id: 3, refresh: { token: t } }))).catch(() => {}), (ttl - 60) * 1000);
+      const e = f.push?.pub?.data;
+      if (!e) return;
       if (e.event === 'App\\Events\\ChatMessageEvent') {
         const m = JSON.parse(e.data), badges = (m.sender?.identity?.badges || []).map(b => b.type);
         msg({ p: 'kick', id: m.id, user: m.sender?.username, color: m.sender?.identity?.color, parts: kickParts(m.content || ''),
@@ -617,8 +632,8 @@ async function kick(g) {
       if (e.event === 'App\\Events\\SubscriptionEvent') { const s = JSON.parse(e.data); event({ p: 'kick', ev: 'sub', user: s.username, parts: [{ t: s.months > 1 ? `se ha suscrito (${s.months} meses)` : 'se ha suscrito' }] }); }
       if (e.event === 'App\\Events\\GiftedSubscriptionsEvent') { const s = JSON.parse(e.data), n = (s.gifted_usernames || []).length; event({ p: 'kick', ev: 'subgift', user: s.gifter_username || 'Anónimo', parts: [{ t: `ha regalado ${n} sub${n === 1 ? '' : 's'}` }], big: n >= 5 }); }
       if (e.event === 'App\\Events\\MessageDeletedEvent') { const id = JSON.parse(e.data).message?.id; del(x => x.p === 'kick' && x.id === id); }
-    } catch {} });
-    ws.on('close', () => done(5000, 'reconectando'));
+    } catch {} }));
+    ws.on('close', () => { clearTimeout(renew); done(5000, 'reconectando'); });
     ws.on('error', () => {});
   } catch { done(60000, 'no se pudo conectar, reintentando'); }
 }

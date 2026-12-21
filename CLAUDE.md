@@ -12,6 +12,7 @@ App local (Node.js, puerto 8787) para streamers: chat unificado de Twitch/TikTok
 - Este repositorio es la versión pública de Chorusly: chat de todas las plataformas, editar el directo de Twitch, alertas con sus aspectos, metas y ranking. El dueño tiene además una versión privada propia, solo en su PC: nunca subir aquí archivos ni funciones de su PC sin que él lo pida expresamente para la versión pública.
 - 2026-12-08 (1.1): primera versión de este repositorio público.
 - 2026-12-08 (1.2): publicadas las funciones que cubren lo que da TikTok LIVE Studio: chat en el directo, cuenta atrás, contador de espectadores y resumen del directo (el dueño pidió publicarla ese mismo día, aunque no era lunes). Lo que TikTok no deja hacer desde fuera (cambiar título o tema de TikTok, moderar, encuestas con regalos) no se puede cubrir.
+- 2026-12-21 (1.2.1): arreglado el chat de Kick (Kick apagó Pusher en octubre; ahora usa `web.kick.com/api/v1/realtime` con un permiso de invitado que se renueva con el mismo `client_id`) y actualizadas por seguridad ws 8.23.4 y follow-redirects 1.16.3.
 - Decisión del dueño: sin efectos de partículas (`fx`) en alertas y metas, porque iban mal de rendimiento. No volver a añadirlos.
 
 ## Cómo trabajar aquí
