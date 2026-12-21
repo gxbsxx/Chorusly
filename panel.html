@@ -537,7 +537,8 @@ function renderAll() {
   const list = cfg.events.inChat ? [...all, ...evs.filter(m => m.ts > evCleared)].sort((a, b) => a.ts - b.ts) : all;
   list.forEach(m => add(m, false));
   renderEvents(); renderRoom();
-  if (!chat.children.length) chat.append(Object.assign(el('div'), { id: 'empty', innerHTML: 'Esperando mensajes…<br>Pulsa «Probar» para ver cómo queda.' }));
+  const sinCuentas = !['twitch', 'tiktok', 'youtube', 'kick'].some(p => cfg[p]); // chat vacío porque aún no hay cuentas: decir dónde ponerlas
+  if (!chat.children.length) chat.append(Object.assign(el('div'), { id: 'empty', innerHTML: sinCuentas ? 'Aún no hay cuentas puestas.<br>Ponlas en Ajustes (el botón de arriba a la derecha), en «Cuentas».' : 'Esperando mensajes…<br>Pulsa «Probar» para ver cómo queda.' }));
   toEdge();
 }
 
