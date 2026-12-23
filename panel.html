@@ -39,12 +39,12 @@
   #liveTag { padding: 3px 7px; border-radius: 5px; background: #ef4444; color: #fff; font: 700 10.5px/1.2 var(--ui); letter-spacing: .05em; }
   .tool.warn, .tool.warn .ic { background: var(--warn) !important; color: var(--on) !important; box-shadow: none !important; } /* «¿Seguro?» del modo directo */
   #views { font: 500 11.5px var(--ui); color: var(--mut); font-variant-numeric: tabular-nums; }
-  .tools { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; container-type: inline-size; }
+  .tools { display: flex; gap: 6px; container-type: inline-size; }
   .ic svg, .gear svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; display: block; }
   .gear { margin-left: auto; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border-radius: 7px; border: 0;
     background: transparent; color: var(--mut); box-shadow: inset 0 0 0 1px var(--line); cursor: pointer; transition: background .15s, color .15s; }
   .gear:hover { color: var(--fg); background: var(--s1); }
-  .tool { display: flex; align-items: center; justify-content: center; gap: 6px; min-width: 0; height: 30px; padding: 0 6px; border-radius: 7px; border: 0;
+  .tool { display: flex; align-items: center; justify-content: center; gap: 6px; flex: 1 1 auto; min-width: 0; height: 30px; padding: 0 6px; border-radius: 7px; border: 0;
     background: var(--s1); color: var(--fg); box-shadow: inset 0 0 0 1px var(--line); font: 500 12.5px/1 var(--ui);
     cursor: pointer; transition: background .15s, box-shadow .15s; }
   .tool .ic { flex: none; color: var(--mut); }
@@ -54,7 +54,8 @@
   .tool.pri { background: var(--acc); color: var(--on); box-shadow: none; }
   .tool.pri .ic { color: var(--on); }
   .tool.pri:hover { background: var(--acc-h); }
-  @container (max-width: 250px) { .tool .tx { display: none; } } /* panel muy estrecho: solo iconos */
+  @container (max-width: 330px) { .tool .ic { display: none; } } /* panel estrecho: solo el texto, para que quepa entero */
+  @container (max-width: 250px) { .tool .ic { display: block; } .tool .tx { display: none; } } /* muy estrecho: solo iconos */
 
   /* chat */
   main { flex: 1; min-height: 0; position: relative; display: flex; }
@@ -475,6 +476,7 @@ function addEvent(m) {
   evs.push(m); if (evs.length > 200) evs.shift();
   if (!visibleEv(m)) return;
   $('evempty')?.remove();
+  while (evlist.childElementCount >= 200) evlist.lastElementChild.remove(); // no crece sin fin en directos largos
   evlist.prepend(renderEvent(m, true)); evlist.scrollLeft = 0; // en la tira, lo nuevo a la vista
   evCount.textContent = shownEvents().length;
   if (cfg.events.inChat) add(m, true);
@@ -532,6 +534,7 @@ function add(m, fresh) {
 }
 function renderAll() {
   if (!cfg) return;
+  const abajo = atEdge(), y = chat.scrollTop, nuevos = unseen; // si estabas leyendo mensajes anteriores, te quedas donde estabas
   applyLook();
   chat.replaceChildren();
   const list = cfg.events.inChat ? [...all, ...evs.filter(m => m.ts > evCleared)].sort((a, b) => a.ts - b.ts) : all;
@@ -540,6 +543,7 @@ function renderAll() {
   const sinCuentas = !['twitch', 'tiktok', 'youtube', 'kick'].some(p => cfg[p]); // chat vacío porque aún no hay cuentas: decir dónde ponerlas
   if (!chat.children.length) chat.append(Object.assign(el('div'), { id: 'empty', innerHTML: sinCuentas ? 'Aún no hay cuentas puestas.<br>Ponlas en Ajustes (el botón de arriba a la derecha), en «Cuentas».' : 'Esperando mensajes…<br>Pulsa «Probar» para ver cómo queda.' }));
   toEdge();
+  if (!abajo) { chat.scrollTop = y; unseen = nuevos; if (nuevos) more.style.display = 'block'; }
 }
 
 function showStatus() {
@@ -568,10 +572,11 @@ function connect() {
     if (d.emotes) emotes = d.emotes;
     if (d.status) { status = d.status; }
     if (d.viewers) $('views').textContent = d.viewers.tiktok != null ? `${d.viewers.tiktok.toLocaleString('es-ES')} viendo en TikTok` : '';
-    if (d.cfg && !saving) { cfg = d.cfg; if (dlg.open && !form.contains(document.activeElement)) fill(); } // no pisar lo que se está escribiendo
+    let cambia = !!d.history; // lo que se guarda en Widgets no cambia nada de aquí: no hace falta repintar el chat
+    if (d.cfg && !saving) { const sin = c => JSON.stringify({ ...c, widgets: 0 }); cambia ||= sin(cfg) !== sin(d.cfg); cfg = d.cfg; if (dlg.open && !form.contains(document.activeElement)) fill(); } // no pisar lo que se está escribiendo
     if (d.history) all = d.history.filter(m => m.ts > chatCleared); // lo vaciado no vuelve al recargar
     if (d.events) evs = d.events;
-    if (d.cfg || d.history) renderAll();
+    if (cambia) renderAll();
     if (d.status || d.cfg) showStatus();
     if (d.msg) { all.push(d.msg); if (all.length > 300) all.shift(); add(d.msg, true); }
     if (d.ev) addEvent(d.ev);
@@ -651,7 +656,7 @@ $('alertClose').onclick = () => {
   $('alert').hidden = true;
   if (alertShown) { closedAlerts.push(alertShown.id); store.set('closedAlerts', closedAlerts.slice(-30)); }
 };
-$('twLogin').onclick = () => { clearTimeout(saveTimer); post().then(() => window.open('/auth/twitch/start', 'twitch', 'width=520,height=760')); };
+$('twLogin').onclick = () => { clearTimeout(saveTimer); saveTimer = null; post().then(() => window.open('/auth/twitch/start', 'twitch', 'width=520,height=760')); };
 $('twLogout').onclick = () => fetch('/auth/twitch/logout', { method: 'POST' });
 
 // ---------- ajustes ----------
@@ -698,7 +703,7 @@ const post = () => { saving = true; return fetch('/config', { method: 'POST', bo
 const save = () => { clearTimeout(saveTimer); saving = true; saveTimer = setTimeout(() => { saveTimer = null; post(); }, 250); };
 form.addEventListener('input', e => {
   const i = e.target;
-  if (!i.dataset.k) return;
+  if (!i.dataset.k || (i.type === 'number' && i.value === '')) return; // número a medio escribir: aún no se guarda
   const old = getPath(cfg, i.dataset.k);
   setPath(cfg, i.dataset.k, i.type === 'checkbox' ? i.checked : typeof old === 'number' ? +i.value : i.value);
   refreshForm(); renderAll(); save(); // vista previa al instante

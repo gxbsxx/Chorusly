@@ -441,7 +441,7 @@ const THEMES = {
 const WEIGHTS = { 'Bricolage Grotesque': '600;800', Roboto: '400;700;900', Montserrat: '400;700;900', Poppins: '400;700;900', Nunito: '400;700;900', Inter: '400;700;900', Orbitron: '400;700;900',
   Cinzel: '400;700;900', Oswald: '400;700', 'Courier Prime': '400;700', Syne: '400;700', Caveat: '400;700', 'Space Grotesk': '400;700', Fredoka: '400;700', Quicksand: '400;700' }; // las demás solo tienen 400 (pedir más hace fallar a Google Fonts)
 const root = document.documentElement, box = document.getElementById('a');
-let cfg = null, stats = {}, queue = [], busy = false, hideTimer, leave = null, since = 0, sounding = null, goalFrame = 0, viewers = {}, countdown = null;
+let cfg = null, stats = {}, queue = [], busy = false, hideTimer, leave = null, since = 0, sounding = null, goalFrame = 0, viewers = {}, countdown = null, emotes = {};
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const media = n => '/media/' + encodeURIComponent(n);
@@ -584,7 +584,7 @@ const SAME_AS = { subgift: 'sub', bits: 'gift', powerup: 'gift' };
 function wanted(m, test) {
   const a = cfg?.widgets.alerts[m.ev];
   const platform = m.p === 'tiktok' || (m.p === 'twitch' && cfg.widgets.style.twitch);
-  return !!a && (test || (platform && a.on && (m.ev !== 'gift' || (m.diamonds || 0) >= a.min)));
+  return !!a && !m.parte && (test || (platform && a.on && (m.ev !== 'gift' || (m.diamonds || 0) >= a.min)));
 }
 // Si hay otras esperando, cada alerta se ve menos rato (nunca menos de 1,5 s, salvo que tú pongas menos): con muchos regalos no se acumulan.
 const stay = (secs, waiting) => Math.min(secs, Math.max(1.5, secs / (1 + waiting / 2)));
@@ -605,7 +605,7 @@ function next() {
   else if (m.ev === 'gift' && m.icon) { const i = el('img', 'gi'); i.src = m.icon; card.append(i); }
   else if (m.avatar) { const i = el('img', 'pic'); i.src = m.avatar; card.append(i); }
   else card.append(el('span', 'emo', EMOJI[m.ev]));
-  const text = m.gift === 'bits' ? '{user} ha enviado {n} bits' : a.text; // los bits de Twitch no son «regalo x N»
+  const text = m.gift === 'bits' ? '{user} ha enviado {n} bits' : m.regaladas ? `{user} ha regalado ${m.n > 1 ? m.n + ' suscripciones' : 'una suscripción'}` : a.text; // los bits de Twitch no son «regalo x N»
   const line = el('div'); line.append(...fill(text, m)); card.append(line);
   const fit = el('div'); fit.id = 'fit'; fit.append(card);
   box.replaceChildren(fit);
@@ -661,7 +661,7 @@ function lottieIn(box, src) {
   lottieLib ??= new Promise((ok, ko) => { const s = el('script'); s.src = '/lib/lottie.js'; s.onload = () => ok(window.lottie); s.onerror = ko; document.head.append(s); });
   lottieLib.then(L => { L.loadAnimation({ container: box, renderer: 'svg', loop: true, autoplay: true, path: src }); fitAlert(); }).catch(() => box.remove());
 }
-function push(m, test) { m = { ...m, ev: SAME_AS[m.ev] || m.ev }; if (!wanted(m, test)) return; if (queue.length < 50) queue.push(m); busy ? schedule() : next(); }
+function push(m, test) { m = { ...m, regaladas: m.ev === 'subgift', ev: SAME_AS[m.ev] || m.ev }; if (!wanted(m, test)) return; if (queue.length < 50) queue.push(m); busy ? schedule() : next(); }
 window.preview = () => { queue = []; clearTimeout(hideTimer); busy = false; push({ p: 'tiktok', ev: 'gift', user: 'Prueba', gift: 'Rosa', n: 5, diamonds: 5 }, true); }; // lo usa el panel al cambiar de tema
 
 // ---------- chat en el directo (/chat) ----------
@@ -685,7 +685,9 @@ function addChat(m) {
   d.append(lg, name);
   for (const p of m.parts) {
     if (p.img) { const i = el('img', 'em'); i.src = p.img; i.alt = p.alt || ''; d.append(i); }
-    else if (p.t) d.append(p.t);
+    else if (p.t) for (const w of p.t.split(/(\s+)/)) { // emotes de FFZ, BTTV y 7TV, como en el panel
+      if (Object.hasOwn(emotes, w)) { const i = el('img', 'em'); i.src = emotes[w]; i.alt = w; d.append(i); } else d.append(w);
+    }
   }
   chatBox.append(d);
   while (chatBox.children.length > Math.max(1, c.max)) chatBox.firstChild.remove();
@@ -700,6 +702,7 @@ function connect() {
     if (d.cfg) cfg = d.cfg;
     if (d.stats) stats = d.stats;
     if (d.viewers) viewers = d.viewers;
+    if (d.emotes) emotes = d.emotes;
     if ('countdown' in d) countdown = d.countdown;
     if (isGoal && cfg && (d.cfg || d.stats || d.viewers || 'countdown' in d)) goalFrame ||= requestAnimationFrame(() => { goalFrame = 0; drawGoal(); }); // una vez por fotograma aunque lleguen muchos likes
     if (isChat) { if (d.msg && cfg) addChat(d.msg); if (d.del) d.del.forEach(id => chatBox?.querySelector(`[data-id="${CSS.escape(id)}"]`)?.remove()); return; }

@@ -289,7 +289,7 @@ const CANVAS = {
   h: { w: 1920, h: 1080, alert: [560, 240], goal: i => [60, 60 + i * 135], top: [60, 720] },
   v: { w: 1080, h: 1920, alert: [140, 980], goal: i => [240, 140 + i * 135], top: [240, 1640] },
 };
-let cfg = null, stats = {}, media = [], timer;
+let cfg = null, stats = {}, media = [], timer, sinGuardar = false;
 const $ = id => document.getElementById(id);
 const W = () => cfg.widgets;
 const get = (o, p) => p.split('.').reduce((a, k) => a?.[k], o);
@@ -467,6 +467,7 @@ function save() {
     const r = await fetch('/widgets', { method: 'POST', body: JSON.stringify(W()) }).catch(() => null);
     const back = r?.ok ? await r.json().catch(() => null) : null;
     // un servidor antiguo responde "ok" y tira los campos que no conoce (como el tema): avisar en vez de fingir que se guardó
+    sinGuardar = !r;
     const ok = !!back && back.style?.theme === W().style.theme && back.goalStyle?.theme === W().goalStyle.theme;
     const before = $('saved').textContent;
     $('saved').textContent = ok ? '✓ Guardado' : r?.ok ? '⚠ Chorusly está abierto en una versión antigua: vuelve a abrir «Chorusly.exe»' : '⚠ No se pudo guardar: ¿está abierto Chorusly?';
@@ -474,8 +475,11 @@ function save() {
     if ($('saved').textContent !== before) { $('saved').classList.remove('pop'); void $('saved').offsetWidth; $('saved').classList.add('pop'); } // latido solo al cambiar
   }, 300);
 }
+// Un número a medio escribir (vacío o fuera de sus límites) no se guarda: antes contaba como 0 y se veía en el directo
+const aMedias = i => i.type === 'number' && (i.value === '' || i.validity.rangeUnderflow || i.validity.rangeOverflow);
+document.addEventListener('change', e => { const i = e.target; if (i.dataset.k && aMedias(i)) i.value = get(W(), i.dataset.k); }); // al salir del campo vuelve el último bueno
 document.addEventListener('input', e => {
-  const i = e.target; if (!i.dataset.k) return;
+  const i = e.target; if (!i.dataset.k || aMedias(i)) return;
   if (i.type === 'range') i.closest('label').querySelector('.val').textContent = i.value + ' %';
   const old = get(W(), i.dataset.k);
   set(W(), i.dataset.k, i.type === 'checkbox' ? i.checked : typeof old === 'number' ? +i.value : i.value);
@@ -528,14 +532,18 @@ document.querySelector('[role=tablist]').addEventListener('keydown', e => { // f
 $('reset').onclick = () => confirm('¿Poner a cero likes, seguidores, monedas y compartidos de este directo?') && fetch('/stats/reset', { method: 'POST' });
 $('file').addEventListener('change', e => { const f = e.target.files; $('fileName').textContent = !f.length ? 'Ningún archivo elegido' : f.length === 1 ? f[0].name : f.length + ' archivos'; });
 $('file').onchange = async e => {
-  for (const f of e.target.files) {
-    const r = await fetch('/media?name=' + encodeURIComponent(f.name), { method: 'POST', body: f });
-    if (!r.ok) alert(f.name + ': ' + await r.text());
-  }
+  for (const f of e.target.files) await subir(f);
   e.target.value = '';
   media = await fetch('/media').then(r => r.json()); build();
 };
 
+// Sube un archivo y devuelve el nombre con el que se ha guardado; si no se puede, dice por qué y devuelve null
+async function subir(f) {
+  if (f.size > 30e6) { alert(`«${f.name}» pesa ${(f.size / 1e6).toLocaleString('es', { maximumFractionDigits: 1 })} MB y el máximo son 30 MB. Redúcelo o elige otro.`); return null; }
+  const r = await fetch('/media?name=' + encodeURIComponent(f.name), { method: 'POST', body: f }).catch(() => null);
+  if (r?.ok) return r.text();
+  alert(`«${f.name}» no se ha podido subir: ` + (r ? await r.text() : '¿está abierto Chorusly?')); return null;
+}
 async function start() {
   media = await fetch('/media').then(r => r.json()).catch(() => []);
   const ws = new WebSocket(`ws://${location.host}`);
@@ -549,6 +557,10 @@ async function start() {
     else if (d.cfg) cfg = { ...d.cfg, widgets: cfg.widgets };
     if (d.auth) twOk = d.auth.ok;
     if (d.cfg || d.auth) fillHello();
+  };
+  ws.onopen = () => { // vuelve la conexión: se quita el aviso y se guarda lo que se cambió mientras tanto
+    if ($('saved').classList.contains('bad')) { $('saved').textContent = 'Los cambios se guardan solos'; $('saved').className = ''; }
+    if (cfg && sinGuardar) save();
   };
   ws.onclose = () => { $('saved').textContent = '⚠ Sin conexión con Chorusly: ábrelo con «Chorusly.exe»'; $('saved').className = 'bad'; setTimeout(start, 3000); };
 }

@@ -3,7 +3,7 @@
 const http = require('http'), fs = require('fs'), path = require('path');
 const WebSocket = require('ws');
 
-const VERSION = '1.3.2';
+const VERSION = '1.3.3';
 // Tus datos (configuración, cuenta de Twitch, metas, sonidos e imágenes) viven fuera de la carpeta de la app,
 // así cada versión nueva es una carpeta que se puede sustituir entera sin perder nada.
 const DATA = process.env.APPDATA ? path.join(process.env.APPDATA, 'Chorusly') : path.join(__dirname, 'datos');
@@ -52,7 +52,7 @@ function clean(def, inp) {
     if (Array.isArray(d)) out[k] = Array.isArray(v) ? v.slice(0, 30).map(x => clean(d[0], x)) : []; // lista: d[0] es la plantilla de cada fila
     else if (d && typeof d === 'object') out[k] = clean(d, v);
     else if (typeof d === 'number') out[k] = Number.isFinite(+v) && v !== '' && v != null ? Math.max(0, Math.min(+v, 1e9)) : d;
-    else if (typeof v === typeof d) out[k] = typeof v === 'string' ? v.slice(0, 500) : v;
+    else if (typeof v === typeof d) out[k] = typeof v === 'string' ? v.slice(0, 5000) : v; // 5.000 letras: las listas de palabras bloqueadas y de bots no se cortan
     else out[k] = d;
   }
   return out;
@@ -179,11 +179,16 @@ const STATS = path.join(DATA, 'stats.json');
 // test: lo que han sumado los botones «Probar» de /widgets, para poder quitarlo con «Quitar las pruebas»
 // peak, gifts, start y end: para el «Resumen del directo» (máximo de espectadores, regalos, y cuándo empezó y terminó)
 let stats = { room: '', likes: 0, follows: 0, diamonds: 0, shares: 0, top: {}, test: {}, peak: 0, gifts: 0, start: 0, end: 0 }, statsTimer, statsSend;
-try { Object.assign(stats, JSON.parse(fs.readFileSync(STATS, 'utf8'))); } catch {}
+try {
+  Object.assign(stats, JSON.parse(fs.readFileSync(STATS, 'utf8')));
+  if (stats.start && !stats.end) stats.end = fs.statSync(STATS).mtimeMs; // Chorusly se cerró en pleno directo: hasta ahí se sabe
+} catch {}
+function saveStats() { clearTimeout(statsTimer); statsTimer = null; try { fs.writeFileSync(STATS, JSON.stringify(stats)); } catch {} }
+process.on('exit', () => statsTimer && saveStats()); // al cerrar no se pierde lo último
 function bump(k, v, absolute) {
   stats[k] = absolute ? v : stats[k] + v;
   statsSend ??= setTimeout(() => { statsSend = null; send({ stats }); }, 200); // los likes llegan a decenas por segundo
-  clearTimeout(statsTimer); statsTimer = setTimeout(() => { try { fs.writeFileSync(STATS, JSON.stringify(stats)); } catch {} }, 2000); // los likes llegan a ráfagas
+  statsTimer ??= setTimeout(saveStats, 2000); // como mucho cada 2 s: con likes sin parar también se guarda
 }
 function resetStats(room = stats.room) { const { start, end } = stats; stats = { room, likes: 0, follows: 0, diamonds: 0, shares: 0, top: {}, test: {}, peak: 0, gifts: 0, start, end }; bump('likes', 0); }
 // Las pruebas suman a las metas y al ranking (como en un directo) y se pueden quitar sin tocar lo real
@@ -232,7 +237,9 @@ if (Object.keys(saved).length && !saved.lookV) {
   if (d.font === 'system' && d.textColor === '#efeff1') { d.font = 'Inter'; d.textColor = '#ededef'; }
   cfg.lookV = 1; try { saveCfg(); } catch {}
 }
-const twitchChannel = () => cfg.twitch.trim().toLowerCase().replace(/.*twitch\.tv\//, '').replace(/^#/, '');
+// Cuenta escrita de cualquier forma («pepe», «@pepe» o la dirección copiada del navegador, con lo que lleve detrás) → «pepe»
+const cuenta = v => v.trim().replace(/^.*(twitch\.tv|kick\.com|tiktok\.com)\//i, '').replace(/[/?].*$/, '').replace(/^[@#]+/, '');
+const twitchChannel = () => cuenta(cfg.twitch).toLowerCase();
 const helix = (path, o = {}) => fetch('https://api.twitch.tv/helix/' + path, { ...o, headers: { 'Client-Id': twAuth.client_id, Authorization: 'Bearer ' + twAuth.token, 'Content-Type': 'application/json' } });
 const readBody = (req, max, cb) => { const bufs = []; let n = 0; req.on('data', c => { n += c.length; if (n > max) req.destroy(); else bufs.push(c); }); req.on('end', () => cb(Buffer.concat(bufs))); };
 
@@ -402,7 +409,7 @@ async function twitchChatters() {
       const res = await helix(`chat/chatters?broadcaster_id=${id}&moderator_id=${id}&first=1000${after && '&after=' + after}`);
       if (res.status === 401 || res.status === 403) {
         twChattersOk = false;
-        return setAuth(twAuthState.ok, twAuthState.msg + ' · vuelve a conectar la cuenta para ver la sala de Twitch al momento');
+        return twAuthState.ok && setAuth(true, twAuthState.msg + ' · vuelve a conectar la cuenta para ver la sala de Twitch al momento');
       }
       if (!res.ok) return;
       const j = await res.json();
@@ -430,7 +437,10 @@ let twLive = false, lastLive = null;
 const isLive = () => twLive || ['tiktok', 'youtube'].some(p => status[p] === 'en directo');
 function sendLive() {
   const l = isLive(); if (l === lastLive) return;
-  if (l && (!stats.start || stats.end)) { bump('start', Date.now(), true); bump('end', 0, true); } // empieza un directo: el resumen cuenta desde aquí
+  if (l) { // empieza un directo: el resumen cuenta desde aquí (si solo ha sido un corte de menos de media hora, sigue siendo el mismo)
+    if (!stats.start || (stats.end && Date.now() - stats.end > 30 * 60e3)) bump('start', Date.now(), true);
+    if (stats.end) bump('end', 0, true);
+  }
   if (!l && lastLive && !stats.end) bump('end', Date.now(), true); // termina (al abrir Chorusly no cuenta como final)
   lastLive = l; send({ live: l });
 }
@@ -441,6 +451,19 @@ async function twitchLive() {
   sendLive();
 }
 setInterval(twitchLive, 60e3).unref();
+// Si internet se corta sin avisar, una conexión muerta seguiría «conectada» para siempre: si en `ms` no llega nada, se cierra (y se reconecta sola).
+function vigilar(ms, cerrar) {
+  let t; const llega = () => { clearTimeout(t); t = setTimeout(cerrar, ms); };
+  llega(); return { llega, fin: () => clearTimeout(t) };
+}
+// Al reconectar, TikTok y YouTube repiten los últimos mensajes: lo que ya había llegado no se cuenta ni se enseña dos veces.
+const vistos = new Set();
+function repetido(p, id) {
+  if (!id || id === '0') return false;
+  const k = p + ':' + id; if (vistos.has(k)) return true;
+  vistos.add(k); if (vistos.size > 5000) vistos.delete(vistos.values().next().value);
+  return false;
+}
 // Reintenta cada minuto hasta que empiece el directo. Cada conexión llama a done() una sola vez.
 function retrier(p, fn, g) {
   let used = false;
@@ -493,11 +516,12 @@ function twitch(g) {
   const done = retrier('twitch', twitch, g);
   const ws = new WebSocket('wss://irc-ws.chat.twitch.tv:443');
   own('twitch', () => ws.terminate());
+  const v = vigilar(150e3, () => ws.terminate()), ping = setInterval(() => ws.readyState === 1 && ws.send('PING :chorusly'), 60e3); // Twitch contesta a cada PING
   ws.on('open', () => {
     ['CAP REQ :twitch.tv/tags twitch.tv/commands twitch.tv/membership', 'PASS SCHMOOPIIE', 'NICK justinfan' + (Math.random() * 1e5 | 0), 'JOIN #' + ch].forEach(l => ws.send(l));
     setStatus('twitch', 'conectado');
   });
-  ws.on('message', d => String(d).split('\r\n').forEach(line => {
+  ws.on('message', d => v.llega() || String(d).split('\r\n').forEach(line => {
     if (line.startsWith('PING')) return ws.send('PONG :tmi.twitch.tv');
     if (/^:\S+ 353 /.test(line)) return line.slice(line.indexOf(' :') + 2).split(' ').forEach(n => n !== ch && !n.startsWith('justinfan') && seen('twitch', n, n));
     const m = parseIrc(line);
@@ -511,22 +535,27 @@ function twitch(g) {
       const kind = { sub: 'sub', resub: 'sub', subgift: 'subgift', submysterygift: 'subgift', anonsubgift: 'subgift', raid: 'raid' }[t['msg-id']];
       const parts = [{ t: ircUnescape(t['system-msg']) }];
       if (m.text) parts.push({ t: ' — ' }, ...twitchParts(m.text, t.emotes));
-      if (kind) event({ ...base, ev: kind, parts, big: kind === 'raid' || +t['msg-param-mass-gift-count'] >= 5 });
+      // subs regaladas en grupo: Twitch manda un aviso con el total y luego uno por cada una; en las alertas solo sale el del total
+      const grupo = t['msg-param-community-gift-id'], suelta = t['msg-id'] === 'subgift';
+      const parte = suelta && !!grupo && vistos.has('grupo:' + grupo);
+      if (t['msg-id'] === 'submysterygift') repetido('grupo', grupo);
+      if (kind) event({ ...base, ev: kind, n: +t['msg-param-mass-gift-count'] || 1, ...(parte && { parte }), parts, big: kind === 'raid' || +t['msg-param-mass-gift-count'] >= 5 });
       else msg({ ...base, parts });
     }
     if (m.cmd === 'CLEARMSG') del(x => x.p === 'twitch' && x.id === t['target-msg-id']);
     if (m.cmd === 'CLEARCHAT') del(x => x.p === 'twitch' && (!m.text || x.login === m.text.toLowerCase()));
   }));
-  ws.on('close', () => done(5000, 'reconectando'));
+  ws.on('close', () => { v.fin(); clearInterval(ping); done(5000, 'reconectando'); });
   ws.on('error', () => {});
 }
 
 function youtube(g) {
-  const v = cfg.youtube.trim().replace(/.*youtube\.com\/(channel\/)?/, '').replace(/\/.*/, '');
+  const v = cfg.youtube.trim().replace(/.*youtube\.com\/((channel|c|user)\/)?/, '').replace(/[/?].*/, '');
   const done = retrier('youtube', youtube, g);
   const lc = new LiveChat(v.startsWith('UC') ? { channelId: v } : { handle: v.startsWith('@') ? v : '@' + v });
   own('youtube', () => lc.stop());
   lc.on('chat', c => {
+    if (repetido('youtube', c.id)) return;
     const m = {
       p: 'youtube', id: c.id, user: c.author.name, login: c.author.channelId, avatar: c.author.thumbnail?.url,
       roles: [c.isOwner && 'broadcaster', c.isModerator && 'moderator', c.isMembership && 'subscriber'].filter(Boolean),
@@ -535,26 +564,31 @@ function youtube(g) {
     c.superchat ? event({ ...m, ev: 'superchat', amount: `💰 ${c.superchat.amount}`, big: true }) : msg(m);
   });
   lc.on('end', () => done());
-  lc.on('error', () => {});
-  lc.start().then(ok => (ok ? g === gen && setStatus('youtube', 'en directo') : done())).catch(() => done());
+  let fallos = 0, ultimo = 0; // al acabar el directo YouTube no avisa: solo falla cada pregunta (una por segundo). 20 seguidas = se acabó
+  lc.on('error', () => { const now = Date.now(); fallos = now - ultimo < 5000 ? fallos + 1 : 1; ultimo = now; if (fallos >= 20) lc.stop(); });
+  lc.start().then(ok => (!ok ? done() : g === gen ? setStatus('youtube', 'en directo') : lc.stop())).catch(() => done()); // si mientras tanto has cambiado de cuenta, esta conexión sobra
 }
 
 function tiktok(g) {
   const done = retrier('tiktok', tiktok, g);
-  const c = new TikTokLiveConnection(cfg.tiktok.trim(), {});
-  own('tiktok', () => c.disconnect());
+  const c = new TikTokLiveConnection(cuenta(cfg.tiktok), {});
+  let v = null; // vigila la conexión desde que está en directo
+  own('tiktok', () => { v?.fin(); return c.disconnect(); });
+  c.on('websocketData', () => v?.llega());
+  const nuevo = fn => d => repetido('tiktok', d.common?.msgId) || fn(d);
   const name = u => u?.nickname || u?.uniqueId || u?.displayId, pic = u => u?.avatarThumb?.urlList?.[0];
   const base = d => ({
     p: 'tiktok', user: name(d.user), login: d.user?.uniqueId || d.user?.displayId, avatar: pic(d.user),
     roles: [d.userIdentity?.isAnchor && 'broadcaster', d.userIdentity?.isModeratorOfAnchor && 'moderator', d.userIdentity?.isSubscriberOfAnchor && 'subscriber'].filter(Boolean),
   });
   // v2.5 usa `content` (el README aún dice `comment`, que llega vacío)
-  c.on(WebcastEvent.CHAT, d => msg({ ...base(d), id: d.common?.msgId, parts: tiktokParts(d.content ?? d.comment ?? '', d.emotes) }));
-  c.on(WebcastEvent.EMOTE, d => msg({ ...base(d), parts: (d.emoteList || []).map(e => ({ img: e.image?.urlList?.[0], alt: '' })).filter(p => p.img) }));
+  c.on(WebcastEvent.CHAT, nuevo(d => msg({ ...base(d), id: d.common?.msgId, parts: tiktokParts(d.content ?? d.comment ?? '', d.emotes) })));
+  c.on(WebcastEvent.EMOTE, nuevo(d => msg({ ...base(d), parts: (d.emoteList || []).map(e => ({ img: e.image?.urlList?.[0], alt: '' })).filter(p => p.img) })));
   c.on(WebcastEvent.MEMBER, d => { seen('tiktok', name(d.user), d.user?.uniqueId, 'join', pic(d.user)); send({ join: { user: name(d.user) || 'Alguien' } }); }); // no va al historial
   c.on(WebcastEvent.GIFT, d => {
     const gift = d.giftDetails || d.gift || {};
     if ((gift.giftType ?? gift.type) === 1 && !d.repeatEnd) return; // racha en curso: se muestra solo al terminar
+    if (repetido('tiktok', d.common?.msgId)) return;
     const icon = gift.giftImage?.giftPictureUrl || gift.image?.urlList?.[0] || gift.icon?.urlList?.[0];
     const n = d.repeatCount || 1, diamonds = (gift.diamondCount || 0) * n, giftName = gift.giftName || gift.name || 'un regalo';
     const who = base(d);
@@ -563,14 +597,14 @@ function tiktok(g) {
     event({ ...who, ev: 'gift', parts: [{ t: `ha enviado ${giftName}` }, ...(icon ? [{ img: icon, alt: '' }] : []), { t: ` x${n}` }],
       amount: diamonds ? `💎 ${diamonds}` : '', big: diamonds >= 100, gift: giftName, n, diamonds, icon });
   });
-  c.on(WebcastEvent.FOLLOW, d => { bump('follows', 1); event({ ...base(d), ev: 'follow', parts: [{ t: 'te ha empezado a seguir' }] }); });
-  c.on(WebcastEvent.SHARE, d => { bump('shares', 1); send({ float: { k: 'share', n: 1 } }); event({ ...base(d), ev: 'share', parts: [{ t: 'ha compartido el directo' }] }); });
-  c.on(WebcastEvent.LIKE, d => {
+  c.on(WebcastEvent.FOLLOW, nuevo(d => { bump('follows', 1); event({ ...base(d), ev: 'follow', parts: [{ t: 'te ha empezado a seguir' }] }); }));
+  c.on(WebcastEvent.SHARE, nuevo(d => { bump('shares', 1); send({ float: { k: 'share', n: 1 } }); event({ ...base(d), ev: 'share', parts: [{ t: 'ha compartido el directo' }] }); }));
+  c.on(WebcastEvent.LIKE, nuevo(d => {
     seen('tiktok', name(d.user), d.user?.uniqueId, 'here', pic(d.user));
     +d.total > 0 ? bump('likes', Math.max(stats.likes, +d.total), true) : bump('likes', +d.count || 0); // total = likes de toda la sala
     send({ float: { k: 'like', n: Math.min(+d.likeCount || +d.count || 1, 15) } }); // corazones en el panel, como en TikTok
-  });
-  c.on(WebcastEvent.SUB_NOTIFY, d => event({ ...base(d), ev: 'sub', parts: [{ t: +d.subMonth > 1 ? `se ha suscrito (${d.subMonth} meses)` : 'se ha suscrito' }], big: true }));
+  }));
+  c.on(WebcastEvent.SUB_NOTIFY, nuevo(d => event({ ...base(d), ev: 'sub', parts: [{ t: +d.subMonth > 1 ? `se ha suscrito (${d.subMonth} meses)` : 'se ha suscrito' }], big: true })));
   // Avisos de moderación de TikTok (los que Live Studio enseña como ventana): sanciones, restricción +18, suspensión…
   c.on(WebcastEvent.PERCEPTION, d => tiktokAlert('perception', d));
   c.on(WebcastEvent.ACCESS_RECALL, d => tiktokAlert('accessRecall', d));
@@ -583,12 +617,12 @@ function tiktok(g) {
     for (const [k, r] of room) if (r.p === 'tiktok') { room.delete(k); roomDirty = true; } // directo terminado: sala de TikTok vacía
     done();
   });
-  c.on('disconnected', () => (live ? done(5000, 'reconectando') : done())); // corte en pleno directo: volver enseguida
+  c.on('disconnected', () => v?.fin() || (live ? done(5000, 'reconectando') : done())); // corte en pleno directo: volver enseguida
   c.on('error', () => {});
   c.connect().then(st => {
-    if (g !== gen) return;
-    if (st?.roomId && st.roomId !== stats.room) resetStats(st.roomId); // directo nuevo: metas a cero
-    live = true; setStatus('tiktok', 'en directo');
+    if (g !== gen) return c.disconnect(); // mientras conectaba has cambiado de cuenta: esta conexión sobra (antes seguía abierta y el chat salía doble)
+    if (st?.roomId && st.roomId !== stats.room) { resetStats(st.roomId); if (!isLive()) stats.start = 0; } // directo nuevo: metas (y duración) a cero
+    live = true; v = vigilar(90e3, () => c.disconnect()); setStatus('tiktok', 'en directo');
   }).catch(() => done());
 }
 
@@ -601,7 +635,7 @@ async function kickApi(ruta, body) {
 const kickToken = async id => (await kickApi('auth/connection', { client_id: id })).token;
 
 async function kick(g) {
-  const slug = cfg.kick.trim().toLowerCase().replace(/.*kick\.com\//, '');
+  const slug = cuenta(cfg.kick).toLowerCase();
   const done = retrier('kick', kick, g);
   try {
     const r = await fetch('https://kick.com/api/v2/channels/' + slug, { headers: { 'User-Agent': UA, Accept: 'application/json' } });
@@ -610,10 +644,10 @@ async function kick(g) {
     const id = require('crypto').randomUUID(), token = await kickToken(id); // al renovar, el mismo id: con otro, Kick corta
     if (g !== gen) return;
     const ws = new WebSocket(connections[0].credentials.url);
-    let renew;
+    let renew; const v = vigilar(75e3, () => ws.terminate()); // Kick manda un ping cada 25 s
     own('kick', () => ws.terminate());
     ws.on('open', () => ws.send(JSON.stringify({ id: 1, connect: { token, name: 'js' } })));
-    ws.on('message', d => String(d).split('\n').filter(Boolean).forEach(line => { try { // puede traer varios mensajes, uno por línea
+    ws.on('message', d => v.llega() || String(d).split('\n').filter(Boolean).forEach(line => { try { // puede traer varios mensajes, uno por línea
       const f = JSON.parse(line);
       if (line === '{}') return ws.send('{}'); // ping
       if (f.error) return ws.terminate();
@@ -633,7 +667,7 @@ async function kick(g) {
       if (e.event === 'App\\Events\\GiftedSubscriptionsEvent') { const s = JSON.parse(e.data), n = (s.gifted_usernames || []).length; event({ p: 'kick', ev: 'subgift', user: s.gifter_username || 'Anónimo', parts: [{ t: `ha regalado ${n} sub${n === 1 ? '' : 's'}` }], big: n >= 5 }); }
       if (e.event === 'App\\Events\\MessageDeletedEvent') { const id = JSON.parse(e.data).message?.id; del(x => x.p === 'kick' && x.id === id); }
     } catch {} }));
-    ws.on('close', () => { clearTimeout(renew); done(5000, 'reconectando'); });
+    ws.on('close', () => { v.fin(); clearTimeout(renew); done(5000, 'reconectando'); });
     ws.on('error', () => {});
   } catch { done(60000, 'no se pudo conectar, reintentando'); }
 }
@@ -712,22 +746,26 @@ const TW_CLIENT_ID = '1ip0rzpi2cco4r05zimeq9zai1uj39';
 let twAuth = null, twAuthState = { ok: false, msg: 'sin conectar' }, oauthState = null, esGen = 0, esWs = null;
 try { twAuth = JSON.parse(fs.readFileSync(AUTH, 'utf8')); } catch {}
 
-function setAuth(ok, msg) { twAuthState = { ok, msg }; send({ auth: twAuthState }); console.log('[cuenta twitch] ' + msg); }
-const validate = token => fetch('https://id.twitch.tv/oauth2/validate', { headers: { Authorization: 'OAuth ' + token } }).then(r => (r.ok ? r.json() : null)).catch(() => null);
+function setAuth(ok, msg) { const same = twAuthState.msg === msg; twAuthState = { ok, msg }; send({ auth: twAuthState }); if (!same) console.log('[cuenta twitch] ' + msg); }
+// null = Twitch dice que la sesión ya no vale; undefined = no ha contestado (sin internet o Twitch caído): la sesión sigue valiendo
+const validate = token => fetch('https://id.twitch.tv/oauth2/validate', { headers: { Authorization: 'OAuth ' + token } }).then(r => (r.ok ? r.json() : r.status === 401 ? null : undefined)).catch(() => undefined);
 function stopEventSub() { esGen++; if (esWs) { esWs.retired = true; try { esWs.terminate(); } catch {} } esWs = null; }
 
 async function startEventSub() {
   stopEventSub();
   if (!twAuth) return setAuth(false, 'sin conectar');
   const my = esGen;
-  if (!(await validate(twAuth.token))) { if (my === esGen) setAuth(false, 'la sesión ha caducado: vuelve a conectar la cuenta'); return; }
-  if (my === esGen) connectEventSub('wss://eventsub.wss.twitch.tv/ws', my);
+  const v = await validate(twAuth.token);
+  if (my !== esGen) return;
+  if (v === null) return setAuth(false, 'la sesión ha caducado: vuelve a conectar la cuenta');
+  if (!v) { setAuth(false, 'Twitch no contesta: reintentando…'); setTimeout(() => my === esGen && startEventSub(), 15e3); return; }
+  connectEventSub('wss://eventsub.wss.twitch.tv/ws', my);
 }
 function connectEventSub(url, my, prev) {
   const ws = new WebSocket(url);
   let keepalive = 10, timer;
   const watchdog = () => { clearTimeout(timer); timer = setTimeout(() => ws.terminate(), (keepalive + 10) * 1000); };
-  esWs = ws;
+  esWs = ws; watchdog();
   ws.on('message', async d => { try {
     const { metadata: md, payload: pl } = JSON.parse(d);
     if (my !== esGen) return;
@@ -776,7 +814,7 @@ function twitchEvent(type, e) {
     event({ ...base, ev: 'powerup', parts: [{ t: `ha usado ${POWER_UP[e.power_up?.type] || e.custom_power_up?.title || 'un Power-up'}` }, ...(e.message?.text ? [{ t: ' — ' + e.message.text }] : [])],
       amount: `💎 ${e.bits} bits`, big: e.bits >= 500, gift: 'bits', n: e.bits, diamonds: e.bits });
 }
-setInterval(async () => { if (twAuth && !(await validate(twAuth.token))) { stopEventSub(); setAuth(false, 'la sesión ha caducado: vuelve a conectar la cuenta'); } }, 3600e3); // Twitch pide validar cada hora
+setInterval(async () => { if (twAuth && (await validate(twAuth.token)) === null) { stopEventSub(); setAuth(false, 'la sesión ha caducado: vuelve a conectar la cuenta'); } }, 3600e3); // Twitch pide validar cada hora
 
 const CALLBACK_PAGE = `<!doctype html><meta charset="utf-8"><title>Conectar Twitch</title>
 <body style="margin:0;height:100vh;display:grid;place-items:center;background:#0e0e10;color:#efeff1;font:16px system-ui,sans-serif;text-align:center">
@@ -801,6 +839,7 @@ async function streamRoute(url, req, res) {
     }
     if (req.method === 'GET') {
       const v = await validate(twAuth.token);
+      if (v === undefined) throw 0; // sin conexión con Twitch
       if (!v) return json({ need: 'login' });
       if (!v.scopes.includes('channel:manage:broadcast')) return json({ need: 'scope' });
       const c = (await (await helix('channels?broadcaster_id=' + twAuth.user_id)).json()).data?.[0];
