@@ -14,6 +14,7 @@ App local (Node.js, puerto 8787) para streamers: chat unificado de Twitch/TikTok
 - 2026-12-08 (1.2): publicadas las funciones que cubren lo que da TikTok LIVE Studio: chat en el directo, cuenta atrás, contador de espectadores y resumen del directo (el dueño pidió publicarla ese mismo día, aunque no era lunes). Lo que TikTok no deja hacer desde fuera (cambiar título o tema de TikTok, moderar, encuestas con regalos) no se puede cubrir.
 - 2026-12-21 (1.2.1): arreglado el chat de Kick (Kick apagó Pusher en octubre; ahora usa `web.kick.com/api/v1/realtime` con un permiso de invitado que se renueva con el mismo `client_id`) y actualizadas por seguridad ws 8.23.4 y follow-redirects 1.16.3.
 - 2026-12-21 (1.3): si el chat está vacío porque no hay cuentas puestas, el panel dice dónde ponerlas (Ajustes → «Cuentas»).
+- 2026-12-23 (1.3.1): las alertas ya no se retrasan con muchos regalos: si hay cola, cada una se ve menos rato (mínimo 1,5 s) y no se pierde ninguna hasta 50 en espera (`overlay.html`, función `stay`; prueba `tests/cola.js`).
 - Decisión del dueño: sin efectos de partículas (`fx`) en alertas y metas, porque iban mal de rendimiento. No volver a añadirlos.
 
 ## Cómo trabajar aquí

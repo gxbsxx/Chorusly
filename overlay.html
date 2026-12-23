@@ -441,7 +441,7 @@ const THEMES = {
 const WEIGHTS = { 'Bricolage Grotesque': '600;800', Roboto: '400;700;900', Montserrat: '400;700;900', Poppins: '400;700;900', Nunito: '400;700;900', Inter: '400;700;900', Orbitron: '400;700;900',
   Cinzel: '400;700;900', Oswald: '400;700', 'Courier Prime': '400;700', Syne: '400;700', Caveat: '400;700', 'Space Grotesk': '400;700', Fredoka: '400;700', Quicksand: '400;700' }; // las demás solo tienen 400 (pedir más hace fallar a Google Fonts)
 const root = document.documentElement, box = document.getElementById('a');
-let cfg = null, stats = {}, queue = [], busy = false, hideTimer, goalFrame = 0, viewers = {}, countdown = null;
+let cfg = null, stats = {}, queue = [], busy = false, hideTimer, leave = null, since = 0, sounding = null, goalFrame = 0, viewers = {}, countdown = null;
 
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const media = n => '/media/' + encodeURIComponent(n);
@@ -586,6 +586,13 @@ function wanted(m, test) {
   const platform = m.p === 'tiktok' || (m.p === 'twitch' && cfg.widgets.style.twitch);
   return !!a && (test || (platform && a.on && (m.ev !== 'gift' || (m.diamonds || 0) >= a.min)));
 }
+// Si hay otras esperando, cada alerta se ve menos rato (nunca menos de 1,5 s, salvo que tú pongas menos): con muchos regalos no se acumulan.
+const stay = (secs, waiting) => Math.min(secs, Math.max(1.5, secs / (1 + waiting / 2)));
+function schedule() { // se vuelve a calcular cada vez que llega otra: la que se está viendo también se acorta
+  if (!leave) return; // ya se está yendo
+  clearTimeout(hideTimer);
+  hideTimer = setTimeout(leave, Math.max(0, stay(leave.secs, queue.length) * 1000 - (Date.now() - since)));
+}
 function next() {
   if (busy || !queue.length) return;
   const m = queue.shift(), a = cfg.widgets.alerts[m.ev], s = cfg.widgets.style;
@@ -605,12 +612,14 @@ function next() {
   fitAlert();
   card.querySelectorAll('img').forEach(i => i.addEventListener('load', fitAlert)); // las imágenes cambian el tamaño al cargar
   card.querySelectorAll('video').forEach(v => v.addEventListener('loadedmetadata', fitAlert));
+  sounding?.pause(); sounding = null; // que no se pisen dos sonidos tuyos si la anterior se acortó
   if (a.sound.startsWith('chorusly:')) synth(a.sound.slice(9), a.volume / 100);
-  else if (a.sound) { const au = new Audio(media(a.sound)); au.volume = a.volume / 100; au.play().catch(() => {}); }
-  hideTimer = setTimeout(() => {
-    card.classList.add('out');
+  else if (a.sound) { const au = sounding = new Audio(media(a.sound)); au.volume = a.volume / 100; au.play().catch(() => {}); }
+  leave = () => {
+    leave = null; card.classList.add('out');
     setTimeout(() => { fit.remove(); busy = false; next(); }, 450);
-  }, Math.max(1, a.duration) * 1000);
+  };
+  leave.secs = Math.max(1, a.duration); since = Date.now(); schedule();
 }
 // Sonidos de Chorusly: se fabrican al momento con el navegador (sin archivos ni derechos de autor).
 // Cada nota: [frecuencia, empieza (s), dura (s), onda, frecuencia final si sube o baja, volumen].
@@ -652,7 +661,7 @@ function lottieIn(box, src) {
   lottieLib ??= new Promise((ok, ko) => { const s = el('script'); s.src = '/lib/lottie.js'; s.onload = () => ok(window.lottie); s.onerror = ko; document.head.append(s); });
   lottieLib.then(L => { L.loadAnimation({ container: box, renderer: 'svg', loop: true, autoplay: true, path: src }); fitAlert(); }).catch(() => box.remove());
 }
-function push(m, test) { m = { ...m, ev: SAME_AS[m.ev] || m.ev }; if (!wanted(m, test)) return; if (queue.length < 50) queue.push(m); next(); }
+function push(m, test) { m = { ...m, ev: SAME_AS[m.ev] || m.ev }; if (!wanted(m, test)) return; if (queue.length < 50) queue.push(m); busy ? schedule() : next(); }
 window.preview = () => { queue = []; clearTimeout(hideTimer); busy = false; push({ p: 'tiktok', ev: 'gift', user: 'Prueba', gift: 'Rosa', n: 5, diamonds: 5 }, true); }; // lo usa el panel al cambiar de tema
 
 // ---------- chat en el directo (/chat) ----------
